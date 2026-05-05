@@ -24,7 +24,7 @@
   },
   "homepage": "https://github.com/NotoriousArnav/wildcat#readme",
   "dependencies": {
-    "@whiskeysockets/baileys": "^7.0.0-rc.6",
+    "@whiskeysockets/baileys": "^7.0.0-rc.9",
     "axios": "^1.13.1",
     "dotenv": "^16.6.1",
     "express": "^5.1.0",
@@ -32,6 +32,7 @@
     "link-preview-js": "^3.1.0",
     "mongodb": "^6.20.0",
     "multer": "^2.0.2",
+    "qrcode": "^1.5.4",
     "qrcode-terminal": "^0.12.0",
     "typescript": "^5.9.3"
   },

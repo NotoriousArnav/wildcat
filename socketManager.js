@@ -1,4 +1,4 @@
-const { DisconnectReason } = require('@whiskeysockets/baileys');
+const { DisconnectReason, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys');
 const makeWASocket = require('@whiskeysockets/baileys').default;
 const useMongoDBAuthState = require('./mongoAuthState');
 const qrcode = require('qrcode-terminal');
@@ -12,6 +12,23 @@ class SocketManager {
     this.sockets = new Map(); // accountId -> { socket, status, qr, collection, etc. }
     this.db = null;
     this.mediaHandler = null;
+    // Browser configurations for user agent rotation
+    this.browserConfigs = [
+      ['Chrome', '107.0.5304.87', 'Windows 10'],
+      ['Chrome', '107.0.5304.87', 'Windows 11'],
+      ['Chrome', '119.0.6045.105', 'Mac OS'],
+      ['Chrome', '119.0.6045.105', 'Linux'],
+      ['Firefox', '119.0', 'Windows 10'],
+      ['Firefox', '119.0', 'Mac OS'],
+      ['Safari', '17.0', 'Mac OS'],
+      ['Edge', '119.0.2151.44', 'Windows 11'],
+      ['Safari', '14.4.1', 'Mac OS'],
+      ['Safari', '14.4.1', 'iOS'],
+    ];
+  }
+
+  _getRandomBrowser() {
+    return this.browserConfigs[Math.floor(Math.random() * this.browserConfigs.length)];
   }
 
   async init() {
@@ -21,15 +38,28 @@ class SocketManager {
 
   async createSocket(accountId, collectionName) {
     const collName = collectionName || `auth_${accountId}`;
-    if (this.sockets.has(accountId)) {
-      return this.sockets.get(accountId);
+    const existing = this.sockets.get(accountId);
+    if (existing && existing.status !== 'reconnecting' && existing.status !== 'logged_out') {
+      return existing;
+    }
+
+    // Remove old socket if reconnecting or logged out
+    if (existing) {
+      try { await existing.socket.logout(); } catch {}
+      this.sockets.delete(accountId);
     }
 
     const collection = this.db.collection(collName);
     const { state, saveCreds } = await useMongoDBAuthState(collection);
+    // Fetch latest WA Web version for protocol compatibility
+    const { version, isLatest } = await fetchLatestBaileysVersion().catch(() => ({ version: [2, 3000, 1027934701], isLatest: false }));
+    const browser = this._getRandomBrowser();
+    socketLog.info('socket_creating', { accountId, browser, waVersion: version.join('.'), isLatest });
     const sock = makeWASocket({
+      version,
       auth: state,
       syncFullHistory: true,
+      browser,
     });
     wireSocketLogging(sock);
 
@@ -62,7 +92,7 @@ class SocketManager {
       if (connection === 'close') {
         const loggedOut = lastDisconnect?.error?.output?.statusCode === DisconnectReason.loggedOut;
         if (!loggedOut) {
-          this.sockets.delete(accountId);
+          socketInfo.status = 'reconnecting';
           socketLog.info('reconnecting_account', { accountId, delaySeconds: 5 });
           try {
             const res1 = await accountsCol.updateOne({ _id: { $eq: accountId } }, { $set: { status: 'reconnecting', updatedAt: new Date() } });
@@ -195,7 +225,7 @@ class SocketManager {
               try {
                 const parsed = new URL(webhook.url);
                 redactedUrl = `${parsed.protocol}//${parsed.hostname}${parsed.port ? ':' + parsed.port : ''}${parsed.pathname}`;
-              } catch (_) {}
+              } catch {}
               socketLog.error('webhook_send_failed', { accountId, webhook: redactedUrl, error: result.error });
             }
           }
@@ -238,6 +268,29 @@ class SocketManager {
     if (info) {
       await this.db.collection(info.collection).drop();
     }
+  }
+
+  async requestPairingCode(accountId, phoneNumber) {
+    const socketInfo = this.sockets.get(accountId);
+    if (!socketInfo) {
+      const err = new Error('Account not found');
+      err.code = 'account_not_found';
+      throw err;
+    }
+    if (socketInfo.status !== 'connecting') {
+      const err = new Error('Socket not ready for pairing');
+      err.code = 'socket_not_ready';
+      err.status = socketInfo.status;
+      throw err;
+    }
+    if (!/^\d{10,15}$/.test(phoneNumber)) {
+      const err = new Error('Invalid phone number format');
+      err.code = 'invalid_phone_number';
+      throw err;
+    }
+    const code = await socketInfo.socket.requestPairingCode(phoneNumber);
+    socketLog.info('pairing_code_requested', { accountId });
+    return code;
   }
 
   // Extract text content from Baileys message

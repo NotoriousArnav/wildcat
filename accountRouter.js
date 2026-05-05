@@ -5,6 +5,7 @@ const MediaHandler = require('./mediaHandler');
 const audioConverter = require('./audioConverter');
 const { appLogger } = require('./logger');
 const { isValidJID, isValidMessageLength, isValidJIDArray } = require('./validators');
+const qr = require('qrcode');
 
 // Configure multer for memory storage
 const upload = multer({
@@ -20,6 +21,7 @@ const upload = multer({
  */
 function createAccountRouter(accountId, socketManager) {
   const router = express.Router();
+  router.use(express.json());
   let db = null;
   let mediaHandler = null;
   const log = appLogger(`account:${accountId}`);
@@ -503,6 +505,37 @@ function createAccountRouter(accountId, socketManager) {
     const socketInfo = socketManager.getSocket(accountId);
     if (!socketInfo) return res.status(404).json({ ok: false, error: 'Account not found or not started' });
     return res.status(200).json({ ok: true, accountId, status: socketInfo.status, qr: socketInfo.qr, collection: socketInfo.collection });
+  });
+
+  // QR code as PNG image
+  router.get('/qr/png', async (req, res) => {
+    const socketInfo = socketManager.getSocket(accountId);
+    if (!socketInfo) return res.status(404).json({ ok: false, error: 'Account not found' });
+    if (!socketInfo.qr) return res.status(404).json({ ok: false, error: 'qr_not_available', status: socketInfo.status });
+    try {
+      const pngBuffer = await qr.toBuffer(socketInfo.qr, { type: 'png', width: 300 });
+      res.set('Content-Type', 'image/png');
+      return res.send(pngBuffer);
+    } catch (err) {
+      log.error('qr_generation_failed', { error: err.message });
+      return res.status(500).json({ ok: false, error: 'qr_generation_failed' });
+    }
+  });
+
+  // Request pairing code
+  router.post('/pairing-code', async (req, res) => {
+    const { phoneNumber } = req.body;
+    if (!phoneNumber) return res.status(400).json({ ok: false, error: 'phoneNumber required' });
+    try {
+      const code = await socketManager.requestPairingCode(accountId, phoneNumber);
+      return res.status(200).json({ ok: true, pairingCode: code, accountId });
+    } catch (err) {
+      if (err.code === 'socket_not_ready') return res.status(409).json({ ok: false, error: err.code, status: err.status });
+      if (err.code === 'invalid_phone_number') return res.status(400).json({ ok: false, error: err.code });
+      if (err.code === 'account_not_found') return res.status(404).json({ ok: false, error: err.code });
+      log.error('pairing_code_error', { error: err.message });
+      return res.status(500).json({ ok: false, error: 'pairing_code_failed' });
+    }
   });
 
   // Connect
