@@ -119,6 +119,42 @@ function createManagementRoutes(accountManager, socketManager, app) {
     }
   });
 
+  router.get('/webhooks', async (req, res) => {
+    try {
+      const { connectToDB } = require('./db');
+      const db = await connectToDB();
+      const collection = db.collection('webhooks');
+      const webhooks = await collection.find({}).toArray();
+      return res.status(200).json({ ok: true, webhooks });
+    } catch (err) {
+      log.error('webhooks_list_error', { error: err.message });
+      return res.status(500).json({ ok: false, error: 'internal_error' });
+    }
+  });
+
+  router.delete('/webhooks', async (req, res) => {
+    try {
+      const { url } = req.body || {};
+      if (!url || typeof url !== 'string') return res.status(400).json({ ok: false, error: 'url is required and must be a string' });
+      let parsed;
+      try {
+        parsed = new URL(url);
+      } catch (_) {
+        return res.status(400).json({ ok: false, error: 'invalid URL' });
+      }
+      const { connectToDB } = require('./db');
+      const db = await connectToDB();
+      const collection = db.collection('webhooks');
+      const result = await collection.deleteOne({ url });
+      const redactedUrl = `${parsed.protocol}//${parsed.hostname}${parsed.port ? ':' + parsed.port : ''}${parsed.pathname}`;
+      log.info('webhook_deleted', { url: redactedUrl, deleted: result.deletedCount === 1 });
+      return res.status(200).json({ ok: true, deleted: result.deletedCount === 1 });
+    } catch (err) {
+      log.error('webhook_delete_error', { error: err.message });
+      return res.status(500).json({ ok: false, error: 'internal_error' });
+    }
+  });
+
   router.get('/messages', async (req, res) => {
     try {
       const { connectToDB } = require('./db');
