@@ -4,6 +4,7 @@ node_modules/
 .wwebjs_cache/
 logs/
 dist/
+data/
 
 .logs/
 test_audio/
