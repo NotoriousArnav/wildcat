@@ -51,8 +51,9 @@ class SocketManager {
 
     const collection = this.db.collection(collName);
     const { state, saveCreds } = await useMongoDBAuthState(collection);
-    // Fetch latest WA Web version for protocol compatibility
-    const { version, isLatest } = await fetchLatestBaileysVersion().catch(() => ({ version: [2, 3000, 1027934701], isLatest: false }));
+    // Use WhatsApp Web version that resolves "Connection Failure" (issue #2370)
+    // This version is confirmed to work with WhatsApp's current servers
+    const { version, isLatest } = await fetchLatestBaileysVersion().catch(() => ({ version: [2, 3000, 1033893291], isLatest: false }));
     const browser = this._getRandomBrowser();
     socketLog.info('socket_creating', { accountId, browser, waVersion: version.join('.'), isLatest });
     const sock = makeWASocket({
